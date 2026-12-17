@@ -1,31 +1,43 @@
 [Master]
 [Settings]
+
 [General]
-Sources=15
+Sources=38
 Tables=0
 Layers=1
+
+; Sources 0-3 | Displayed FPS and frametime
+;
+; x - provider's reading
+; floor(x) - drops fraction for FPS counter
 [Source0]
 Name=Framerate
 Units=FPS
 Formula=floor(x)
 Provider=MSI Afterburner
 SrcId=00000050
+
 [Source1]
 Name=Framerate
 Units=FPS
 Formula=floor(x)
 Provider=PresentMon
 ID=FrameratePresented
+
 [Source2]
 Name=Frametime
 Units=ms
 Provider=MSI Afterburner
 SrcId=00000051
+
 [Source3]
 Name=Frametime
 Units=ms
 Provider=PresentMon
 ID=msBetweenPresents
+
+; Sources 4-5 | Battery charge
+
 [Source4]
 Name=Charge Level
 Units=%
@@ -33,19 +45,30 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Charge Level
+
 [Source5]
 Name=Charge Level
 Units=%
 Provider=MSI Afterburner
 SrcId=FFFFFFFF
+
+; Sources 6-7 | FG label
+;
+; shows FG ON when PresentMode equals 3
 [Source6]
 Name=FramegenON
 Formula="PresentMode" ==3
 Provider=HAL
+
 [Source7]
 Name=PresentMode
 Provider=PresentMon
 ID=PresentMode
+
+; Sources 8-12 | Hardware-specific thermal readings
+;
+; validate(x) checks whether the reading is available.
+; Substituting zero for a missing sensor lets the other vendors' readings contribute to the alert.
 [Source8]
 Name=GPUThrottleNVIDIA
 Formula=validate(x) ? x : 0
@@ -53,6 +76,7 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Performance Limit - Thermal
+
 [Source9]
 Name=GPUThrottleAMD
 Formula=validate(x) ? x : 0
@@ -60,6 +84,7 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=GPU VR GFX Thermal Limit
+
 [Source10]
 Name=GPUThrottleIntel
 Formula=validate(x) ? x : 0
@@ -67,6 +92,7 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Hardware Limit
+
 [Source11]
 Name=CPUThrottleIntel
 Formula=validate(x) ? x : 0
@@ -74,6 +100,7 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Package/Ring Thermal Throttling
+
 [Source12]
 Name=CPUThrottleAMD
 Formula=validate(x) ? x : 0
@@ -81,13 +108,221 @@ Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Thermal Throttling (PROCHOT EXT)
+
+; Sources 13-14 | Combine the readings before the layer tests them
+;
+; min(1, ...) caps each combined warning at 1.
+; The AMD GPU input is a temperature - its formula subtracts 98 and clamps the result to 0 through 1.
 [Source13]
 Name=GPUThrottle
 Formula=min(1,(validate(GPUThrottleNVIDIA)?GPUThrottleNVIDIA:0)+(validate(GPUThrottleAMD)?min(1,max(0,GPUThrottleAMD-98)):0)+(validate(GPUThrottleIntel)?GPUThrottleIntel:0))
 Provider=HAL
+
 [Source14]
 Name=CPUThrottle
 Formula=min(1,(validate(CPUThrottleIntel)?CPUThrottleIntel:0)+(validate(CPUThrottleAMD)?CPUThrottleAMD:0))
 Provider=HAL
+
+; Graph control
+;
+; in Source15: Formula=0 - automatic selection
+; Formula=144 - hold the 144 FPS scale even when a game falls below its cap
+; Other values use the nearest preset (24, 25, 30, 36, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240)
+;
+; Provider=HAL with ID=Stub - gives a formula its own named source without requiring a physical sensor
+[Source15]
+Name=CapOverride
+Units=FPS
+Formula=0
+Provider=HAL
+ID=Stub
+
+; Sources 16-17 | Unrounded FPS inputs
+;
+; Distinct names let LiveRate choose a provider explicitly
+; floor(24.98) would select the 24 FPS scale instead of the closer 25 FPS one
+[Source16]
+Name=RateAB
+Units=FPS
+Provider=MSI Afterburner
+SrcId=00000050
+
+[Source17]
+Name=RatePM
+Units=FPS
+Provider=PresentMon
+ID=FrameratePresented
+
+; Prefer a valid, positive PresentMon reading.
+; If it is missing or zero, try Afterburner.
+; The parentheses make the first availability check resolve before the comparison with zero.
+;  Both paths feed one history for MedianRate.
+[Source18]
+Name=LiveRate
+Units=FPS
+Formula=(validate(RatePM) ? RatePM : 0) > 0 ? RatePM : (validate(RateAB) ? RateAB : 0)
+Provider=HAL
+ID=Stub
+
+; Filter the FPS estimate here, before choosing a scale.
+; Filtering Frametime itself would hide short spikes
+;
+; For three readings, 3 times their mean equals their sum. 
+; Remove the lowest and highest and the middle reading remains. 
+; For 60, 22, 60 the result is 60.
+; 
+; The outer max and min keep the result within the observed range while the window fills.
+; 3 counts FPS samples, which can span several game frames.
+[Source19]
+Name=MedianRate
+Units=FPS
+Formula=max(swmin(LiveRate,3),min(swmax(LiveRate,3),3.0*swavg(LiveRate,3)-swmin(LiveRate,3)-swmax(LiveRate,3)))
+Provider=HAL
+ID=Stub
+
+; Use the median when available, then the live reading, then 60 FPS.
+; Keeping the fallback here prevents a fabricated 60 from entering the median.
+; Use CapOverride if a slowdown is obscured due to a sustained slowdown changing the scale
+[Source20]
+Name=AutoRate
+Units=FPS
+Formula=(validate(MedianRate) ? MedianRate : 0) > 0 ? MedianRate : (LiveRate > 0 ? LiveRate : 60)
+Provider=HAL
+ID=Stub
+
+; Apply the override after filtering so it takes effect without waiting for
+; the sample window to fill. All 16 conditions then test the same GraphRate.
+[Source21]
+Name=GraphRate
+Units=FPS
+Formula=CapOverride > 0 ? CapOverride : AutoRate
+Provider=HAL
+ID=Stub
+
+; Sources 22-37 | Select exactly one graph
+;
+; Each G name ends in its target FPS.
+; Adjacent presets meet halfway between their FPS values. 
+; The first and last ranges extend beyond the preset list.
+; >= at the lower edge and < at the upper edge - gives the higher preset an exact tie and prevents two graphs from appearing side by side.
+[Source22]
+Name=G24
+Formula=(GraphRate < 24.5)
+Provider=HAL
+ID=Stub
+
+[Source23]
+Name=G25
+Formula=(GraphRate >= 24.5) && (GraphRate < 27.5)
+Provider=HAL
+ID=Stub
+
+[Source24]
+Name=G30
+Formula=(GraphRate >= 27.5) && (GraphRate < 33)
+Provider=HAL
+ID=Stub
+
+[Source25]
+Name=G36
+Formula=(GraphRate >= 33) && (GraphRate < 38)
+Provider=HAL
+ID=Stub
+
+[Source26]
+Name=G40
+Formula=(GraphRate >= 38) && (GraphRate < 42.5)
+Provider=HAL
+ID=Stub
+
+[Source27]
+Name=G45
+Formula=(GraphRate >= 42.5) && (GraphRate < 47.5)
+Provider=HAL
+ID=Stub
+
+[Source28]
+Name=G50
+Formula=(GraphRate >= 47.5) && (GraphRate < 55)
+Provider=HAL
+ID=Stub
+
+; Example for 60 FPS. The neighbors are 50 and 72, so the halfway points
+; are 55 and 66. Both tests must pass (&&). Exactly 66 belongs to G72.
+[Source29]
+Name=G60
+Formula=(GraphRate >= 55) && (GraphRate < 66)
+Provider=HAL
+ID=Stub
+
+[Source30]
+Name=G72
+Formula=(GraphRate >= 66) && (GraphRate < 73.5)
+Provider=HAL
+ID=Stub
+
+[Source31]
+Name=G75
+Formula=(GraphRate >= 73.5) && (GraphRate < 82.5)
+Provider=HAL
+ID=Stub
+
+[Source32]
+Name=G90
+Formula=(GraphRate >= 82.5) && (GraphRate < 95)
+Provider=HAL
+ID=Stub
+
+[Source33]
+Name=G100
+Formula=(GraphRate >= 95) && (GraphRate < 110)
+Provider=HAL
+ID=Stub
+
+[Source34]
+Name=G120
+Formula=(GraphRate >= 110) && (GraphRate < 132)
+Provider=HAL
+ID=Stub
+
+[Source35]
+Name=G144
+Formula=(GraphRate >= 132) && (GraphRate < 154.5)
+Provider=HAL
+ID=Stub
+
+[Source36]
+Name=G165
+Formula=(GraphRate >= 154.5) && (GraphRate < 202.5)
+Provider=HAL
+ID=Stub
+
+[Source37]
+Name=G240
+Formula=(GraphRate >= 202.5)
+Provider=HAL
+ID=Stub
+
+; Layer 0 | Draw the selected scale beside the FPS counter
+;
+; Keep Text on one physical line. The literal \n starts a new on-screen row.
+; %Framerate% inserts the counter.
+; <S=50> halves the text size and <S> resets it before the graph
+; keeping the graph independent of the smaller FPS label.
+;
+; <IF G60> - Show this block when G60 is true.
+; <G=Frametime,-4,-1,0,-8.33,41.67,0> - Draw samples on this scale.
+; <IF> - End the block before testing G72.
+;
+; The graph fields are source, width, height, margin, minimum, maximum, flags.
+; The negative dimensions specify four character widths and one line of height.
+; The last zero selects a line graph
+;
+; The midpoint in milliseconds is 1000 divided by the preset FPS.
+; Subtract and add 25 ms for a 50 ms span.
+; At 60 FPS the center is 16.67 ms, giving -8.33 to 41.67 ms.
+;The negative part is empty space - Clamping it to zero would move the target away from the middle or change the vertical scale.
+;
+; Round each bound to two decimals
 [Layer0]
-Text=<C=FFFFFF><IF Charge Level>%Charge Level%<S=50> %<S> <IF>%Framerate%<S=50> FPS<S> <G=Frametime,-4,-1,0,3.47,48.61,0>\n<S><S=50><APP> | <IF FramegenON>FG ON<ELSE>FG OFF<IF><S><C><C=FF0000><S=50><IF CPUThrottle>\nCPU IS THROTTLING<ELSE><IF><IF GPUThrottle>\nGPU IS THROTTLING<ELSE><IF><S><C>
+Text=<C=FFFFFF><IF Charge Level>%Charge Level%<S=50> <S><S=60>%<S> <IF>%Framerate%<S=50> <S><S=60>FPS<S> <IF G24><G=Frametime,-4,-1,0,16.67,66.67,0><IF><IF G25><G=Frametime,-4,-1,0,15.00,65.00,0><IF><IF G30><G=Frametime,-4,-1,0,8.33,58.33,0><IF><IF G36><G=Frametime,-4,-1,0,2.78,52.78,0><IF><IF G40><G=Frametime,-4,-1,0,0.00,50.00,0><IF><IF G45><G=Frametime,-4,-1,0,-2.78,47.22,0><IF><IF G50><G=Frametime,-4,-1,0,-5.00,45.00,0><IF><IF G60><G=Frametime,-4,-1,0,-8.33,41.67,0><IF><IF G72><G=Frametime,-4,-1,0,-11.11,38.89,0><IF><IF G75><G=Frametime,-4,-1,0,-11.67,38.33,0><IF><IF G90><G=Frametime,-4,-1,0,-13.89,36.11,0><IF><IF G100><G=Frametime,-4,-1,0,-15.00,35.00,0><IF><IF G120><G=Frametime,-4,-1,0,-16.67,33.33,0><IF><IF G144><G=Frametime,-4,-1,0,-18.06,31.94,0><IF><IF G165><G=Frametime,-4,-1,0,-18.94,31.06,0><IF><IF G240><G=Frametime,-4,-1,0,-20.83,29.17,0><IF>\n<S><S=60><APP> | <IF FramegenON>FG ON<ELSE>FG OFF<IF><S><C><C=FF0000><S=60><IF CPUThrottle>\nCPU IS THROTTLING<ELSE><IF><IF GPUThrottle>\nGPU IS THROTTLING<ELSE><IF><S><C>
