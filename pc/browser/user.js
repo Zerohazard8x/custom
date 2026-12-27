@@ -12,6 +12,8 @@ user_pref("browser.newtabpage.activity-stream.nova.enabled", true);
 user_pref("browser.urlbar.nova.featureGate", true);
 user_pref("browser.settings-redesign.enabled", true);
 
+user_pref("browser.sessionstore.interval", 300000);
+
 user_pref("app.shield.optoutstudies.enabled", false);
 user_pref("datareporting.healthreport.uploadEnabled", false);
 
@@ -55,6 +57,7 @@ user_pref("network.trr.mode", 3);
 // user_pref("network.trr.uri", "https://dns11.quad9.net/dns-query");
 user_pref("networkuser_pref.trr.excluded-domains", "discord.com,discord.gg,discordapp.net,facebook.com,fbcdn.net,telegram.com,twitter.com,x.com");
 // user_pref("network.trr.use_ohttp", true);
+user_pref("network.http.happy_eyeballs_enabled", true);
 
 user_pref("pdfjs.defaultZoomValue", "page-height"); /// zoom
 user_pref("pdfjs.scrollModeOnLoad", 3); /// scroll mode
