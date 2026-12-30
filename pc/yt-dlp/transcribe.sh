@@ -100,6 +100,18 @@ MPS)
 	;;
 esac
 
+# Stem Fission
+# Detect the command instead of a Python module because it has to be installed via `uv tool`
+# because it needs torch>=2.11 and WhisperX needs torch~=2.8
+uv tool install --python 3.12 git+https://github.com/facebookresearch/stem-fission
+#
+# Skip it on CPU, where the existing separators are the more practical choice.
+if [[ "$PT_DEVICE" != cpu ]] && command -v stem-fission >/dev/null; then
+	STEMFISSION=1
+else
+	STEMFISSION=0
+fi
+
 # Demucs uses a torch.device internally and explicitly handles MPS in Hybrid
 # Demucs, so the same PyTorch device can be used for its separation work.
 DEMUCS_DEVICE="$PT_DEVICE"
@@ -185,6 +197,13 @@ status "Choosing transcription backend"
 
 echo "Transcription model"
 echo "Videos: $N"
+
+# Keep Stem Fission status on this cleared screen.
+if ((STEMFISSION)); then
+	echo "Stem Fission: available [acceleration $(accel "$PT_KIND")]"
+else
+	echo "Stem Fission: unavailable (needs the stem-fission command and a GPU)"
+fi
 
 # Keep Demucs status on this cleared screen
 if ((DEMUCS)); then
@@ -298,6 +317,46 @@ audiosep_vocals() {
 	return 1
 }
 
+# Try Stem Fission with the same contract as `audiosep_vocals`
+stemfission_vocals() {
+	wx_dir="old_${filename}.stemfission"
+
+	status "Isolating vocals with Stem Fission: $file ($file_no/$N)"
+
+	# Start clean so segments from an interrupted run cannot join this transcript
+	rm -rf "$wx_dir"
+	mkdir -pv "$wx_dir"
+
+	# `-ac 2` is required because Stem Fission accepts only mono or stereo input
+	# `-ar 44100` matches the model's rate, which avoids resampling on the GPU
+	# Five-minute segments limit RAM use because each input is loaded whole
+	#
+	# Input files come before `--stems` because that option accepts several values
+	# and would otherwise consume the filenames
+	# `--device` is explicit because Stem Fission does not auto-select MPS
+	if ffmpeg -y -i "old_$file" -vn -ac 2 -ar 44100 -c:a pcm_s16le \
+		-f segment -segment_time 300 "$wx_dir/%03d.wav" &&
+		stem-fission "$wx_dir"/*.wav \
+			--model v1-Small \
+			--stems vocals \
+			--device "$PT_DEVICE" \
+			--output-dir "$wx_dir/out" &&
+		(
+			cd "$wx_dir" &&
+				printf "file '%s'\n" out/*/vocals.wav >list &&
+				ffmpeg -y -f concat -i list -c:a pcm_s16le vocals.wav
+		) &&
+		[[ -f "$wx_dir/vocals.wav" ]]; then
+		wx_audio="$wx_dir/vocals.wav"
+		return 0
+	fi
+
+	echo "Stem Fission failed; trying the next available separator."
+	rm -rfv "$wx_dir"
+	wx_dir=""
+	return 1
+}
+
 #################################
 # Process video files
 #################################
@@ -378,7 +437,10 @@ for file in *; do
 				# Default to the preserved source
 				wx_audio="old_$file"
 
-				if ((DEMUCS)); then
+				# Prefer Stem Fission, then fall back to Demucs and audio-separator.
+				if ((STEMFISSION)) && stemfission_vocals; then
+					:
+				elif ((DEMUCS)); then
 					# directory and segmented-file pattern share the same base so
 					# all temporary Voxtral/Demucs artifacts remain grouped together.
 					wx_dir="old_${filename}.demucs"
@@ -940,7 +1002,10 @@ PYQWEN
 				# Default to the preserved source
 				wx_audio="old_$file"
 
-				if ((DEMUCS)); then
+				# Prefer Stem Fission, then fall back to Demucs and audio-separator.
+				if ((STEMFISSION)) && stemfission_vocals; then
+					:
+				elif ((DEMUCS)); then
 					# directory and segmented-file pattern share the same base so
 					# all temporary WhisperX/Demucs artifacts remain grouped together.
 					wx_dir="old_${filename}.demucs"
