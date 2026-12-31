@@ -50,7 +50,8 @@ ReadingName=Charge Level
 Name=Charge Level
 Units=%
 Provider=MSI Afterburner
-SrcId=FFFFFFFF
+; SrcId=000000FF
+SrcName=Charge Level
 
 ; Sources 6-7 | FG label
 ;
