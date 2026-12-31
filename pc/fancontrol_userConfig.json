@@ -94,10 +94,10 @@
                 "SelectedMixFunction": 1,
                 "SelectedSensors": [
                     {
-                        "Identifier": "Time/CPU Fan Time Avg"
+                        "Identifier": "/amdcpu/0/temperature/2"
                     },
                     {
-                        "Identifier": "Time/GPU Fan Time Avg"
+                        "Identifier": "NVApiWrapper/0-AD107-A/sensor/0"
                     }
                 ]
             }
