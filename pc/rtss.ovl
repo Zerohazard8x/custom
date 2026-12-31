@@ -2,7 +2,7 @@
 [Settings]
 
 [General]
-Sources=38
+Sources=41
 Tables=0
 Layers=1
 
@@ -66,13 +66,11 @@ Name=PresentMode
 Provider=PresentMon
 ID=PresentMode
 
-; Sources 8-12 | Hardware-specific thermal readings
+; Sources 8-12 | Preferred thermal readings, from HWiNFO
 ;
-; validate(x) checks whether the reading is available.
-; Substituting zero for a missing sensor lets the other vendors' readings contribute to the alert.
+; These have no Formula on purpose
 [Source8]
 Name=GPUThrottleNVIDIA
-Formula=validate(x) ? x : 0
 Provider=HwInfo
 SensorInst=0
 ReadingType=8
@@ -80,7 +78,6 @@ ReadingName=Performance Limit - Thermal
 
 [Source9]
 Name=GPUThrottleAMD
-Formula=validate(x) ? x : 0
 Provider=HwInfo
 SensorInst=0
 ReadingType=8
@@ -88,7 +85,6 @@ ReadingName=GPU VR GFX Thermal Limit
 
 [Source10]
 Name=GPUThrottleIntel
-Formula=validate(x) ? x : 0
 Provider=HwInfo
 SensorInst=0
 ReadingType=8
@@ -96,7 +92,6 @@ ReadingName=Hardware Limit
 
 [Source11]
 Name=CPUThrottleIntel
-Formula=validate(x) ? x : 0
 Provider=HwInfo
 SensorInst=0
 ReadingType=8
@@ -104,51 +99,82 @@ ReadingName=Package/Ring Thermal Throttling
 
 [Source12]
 Name=CPUThrottleAMD
-Formula=validate(x) ? x : 0
 Provider=HwInfo
 SensorInst=0
 ReadingType=8
 ReadingName=Thermal Throttling (PROCHOT EXT)
 
-; Sources 13-14 | Combine the readings before the layer tests them
+; Sources 13-15 | Fallback thermal readings, used when HWiNFO supplies nothing
 ;
+; Source13 is Afterburner's "Temp limit" graph, which covers NVIDIA cards.
+; SrcId 70 is MONITORING_SOURCE_ID_GPU_TEMP_LIMIT and Gpu 0 is the first card.
+; Enable the graph in Afterburner under Settings > Monitoring.
+[Source13]
+Name=GPUThrottleAB
+Provider=MSI Afterburner
+SrcId=00000070
+Gpu=00000000
+SrcName=
+
+; Source14 covers AMD and Intel cards, and needs the installed PresentMon service.
+; The ID follows PresentMon's own metric name. Reselect the metric in OverlayEditor if it reads nothing.
+[Source14]
+Name=GPUThrottlePM
+Provider=PresentMon
+ID=GPUTemperatureLimited
+
+; Source15 reads the Windows counter "Thermal Zone Information\Throttle Reasons"
+; through Afterburner's PerfCounter.dll plugin.
+; Reselect the sensor in OverlayEditor after adding the counter to the plugin.
+[Source15]
+Name=CPUThrottleWindows
+Provider=MSI Afterburner
+SrcId=FFFFFFFF
+Gpu=FFFFFFFF
+SrcName=CPU throttle reasons
+
+; Sources 16-17 | Choose HWiNFO or the fallbacks, then combine the readings
+;
+; The part before "> 0 ?" counts the available HWiNFO sensors.
+; If there is at least one, only HWiNFO is used. Otherwise the fallbacks are used.
 ; min(1, ...) caps each combined warning at 1.
 ; The AMD GPU input is a temperature - its formula subtracts 98 and clamps the result to 0 through 1.
-[Source13]
+; Windows reports 1 for thermal and 2 for electrical limits, so % 2 keeps only the thermal bit.
+[Source16]
 Name=GPUThrottle
-Formula=min(1,(validate(GPUThrottleNVIDIA)?GPUThrottleNVIDIA:0)+(validate(GPUThrottleAMD)?min(1,max(0,GPUThrottleAMD-98)):0)+(validate(GPUThrottleIntel)?GPUThrottleIntel:0))
+Formula=min(1,((((validate(GPUThrottleNVIDIA)?1:0)+(validate(GPUThrottleAMD)?1:0)+(validate(GPUThrottleIntel)?1:0)) > 0) ? ((validate(GPUThrottleNVIDIA)?GPUThrottleNVIDIA:0)+(validate(GPUThrottleAMD)?min(1,max(0,GPUThrottleAMD-98)):0)+(validate(GPUThrottleIntel)?GPUThrottleIntel:0)) : ((validate(GPUThrottleAB)?GPUThrottleAB:0)+(validate(GPUThrottlePM)?GPUThrottlePM:0))))
 Provider=HAL
 
-[Source14]
+[Source17]
 Name=CPUThrottle
-Formula=min(1,(validate(CPUThrottleIntel)?CPUThrottleIntel:0)+(validate(CPUThrottleAMD)?CPUThrottleAMD:0))
+Formula=min(1,((((validate(CPUThrottleIntel)?1:0)+(validate(CPUThrottleAMD)?1:0)) > 0) ? ((validate(CPUThrottleIntel)?CPUThrottleIntel:0)+(validate(CPUThrottleAMD)?CPUThrottleAMD:0)) : (validate(CPUThrottleWindows)?(CPUThrottleWindows % 2):0)))
 Provider=HAL
 
 ; Graph control
 ;
-; in Source15: Formula=0 - automatic selection
+; in Source18: Formula=0 - automatic selection
 ; Formula=144 - hold the 144 FPS scale even when a game falls below its cap
 ; Other values use the nearest preset (24, 25, 30, 36, 40, 45, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240)
 ;
 ; Provider=HAL with ID=Stub - gives a formula its own named source without requiring a physical sensor
-[Source15]
+[Source18]
 Name=CapOverride
 Units=FPS
 Formula=0
 Provider=HAL
 ID=Stub
 
-; Sources 16-17 | Unrounded FPS inputs
+; Sources 19-20 | Unrounded FPS inputs
 ;
 ; Distinct names let LiveRate choose a provider explicitly
 ; floor(24.98) would select the 24 FPS scale instead of the closer 25 FPS one
-[Source16]
+[Source19]
 Name=RateAB
 Units=FPS
 Provider=MSI Afterburner
 SrcId=00000050
 
-[Source17]
+[Source20]
 Name=RatePM
 Units=FPS
 Provider=PresentMon
@@ -158,7 +184,7 @@ ID=FrameratePresented
 ; If it is missing or zero, try Afterburner.
 ; The parentheses make the first availability check resolve before the comparison with zero.
 ;  Both paths feed one history for MedianRate.
-[Source18]
+[Source21]
 Name=LiveRate
 Units=FPS
 Formula=(validate(RatePM) ? RatePM : 0) > 0 ? RatePM : (validate(RateAB) ? RateAB : 0)
@@ -174,7 +200,7 @@ ID=Stub
 ; 
 ; The outer max and min keep the result within the observed range while the window fills.
 ; 3 counts FPS samples, which can span several game frames.
-[Source19]
+[Source22]
 Name=MedianRate
 Units=FPS
 Formula=max(swmin(LiveRate,3),min(swmax(LiveRate,3),3.0*swavg(LiveRate,3)-swmin(LiveRate,3)-swmax(LiveRate,3)))
@@ -184,7 +210,7 @@ ID=Stub
 ; Use the median when available, then the live reading, then 60 FPS.
 ; Keeping the fallback here prevents a fabricated 60 from entering the median.
 ; Use CapOverride if a slowdown is obscured due to a sustained slowdown changing the scale
-[Source20]
+[Source23]
 Name=AutoRate
 Units=FPS
 Formula=(validate(MedianRate) ? MedianRate : 0) > 0 ? MedianRate : (LiveRate > 0 ? LiveRate : 60)
@@ -193,56 +219,56 @@ ID=Stub
 
 ; Apply the override after filtering so it takes effect without waiting for
 ; the sample window to fill. All 16 conditions then test the same GraphRate.
-[Source21]
+[Source24]
 Name=GraphRate
 Units=FPS
 Formula=CapOverride > 0 ? CapOverride : AutoRate
 Provider=HAL
 ID=Stub
 
-; Sources 22-37 | Select exactly one graph
+; Sources 25-40 | Select exactly one graph
 ;
 ; Each G name ends in its target FPS.
 ; Adjacent presets meet halfway between their FPS values. 
 ; The first and last ranges extend beyond the preset list.
 ; >= at the lower edge and < at the upper edge - gives the higher preset an exact tie and prevents two graphs from appearing side by side.
-[Source22]
+[Source25]
 Name=G24
 Formula=(GraphRate < 24.5)
 Provider=HAL
 ID=Stub
 
-[Source23]
+[Source26]
 Name=G25
 Formula=(GraphRate >= 24.5) && (GraphRate < 27.5)
 Provider=HAL
 ID=Stub
 
-[Source24]
+[Source27]
 Name=G30
 Formula=(GraphRate >= 27.5) && (GraphRate < 33)
 Provider=HAL
 ID=Stub
 
-[Source25]
+[Source28]
 Name=G36
 Formula=(GraphRate >= 33) && (GraphRate < 38)
 Provider=HAL
 ID=Stub
 
-[Source26]
+[Source29]
 Name=G40
 Formula=(GraphRate >= 38) && (GraphRate < 42.5)
 Provider=HAL
 ID=Stub
 
-[Source27]
+[Source30]
 Name=G45
 Formula=(GraphRate >= 42.5) && (GraphRate < 47.5)
 Provider=HAL
 ID=Stub
 
-[Source28]
+[Source31]
 Name=G50
 Formula=(GraphRate >= 47.5) && (GraphRate < 55)
 Provider=HAL
@@ -250,55 +276,55 @@ ID=Stub
 
 ; Example for 60 FPS. The neighbors are 50 and 72, so the halfway points
 ; are 55 and 66. Both tests must pass (&&). Exactly 66 belongs to G72.
-[Source29]
+[Source32]
 Name=G60
 Formula=(GraphRate >= 55) && (GraphRate < 66)
 Provider=HAL
 ID=Stub
 
-[Source30]
+[Source33]
 Name=G72
 Formula=(GraphRate >= 66) && (GraphRate < 73.5)
 Provider=HAL
 ID=Stub
 
-[Source31]
+[Source34]
 Name=G75
 Formula=(GraphRate >= 73.5) && (GraphRate < 82.5)
 Provider=HAL
 ID=Stub
 
-[Source32]
+[Source35]
 Name=G90
 Formula=(GraphRate >= 82.5) && (GraphRate < 95)
 Provider=HAL
 ID=Stub
 
-[Source33]
+[Source36]
 Name=G100
 Formula=(GraphRate >= 95) && (GraphRate < 110)
 Provider=HAL
 ID=Stub
 
-[Source34]
+[Source37]
 Name=G120
 Formula=(GraphRate >= 110) && (GraphRate < 132)
 Provider=HAL
 ID=Stub
 
-[Source35]
+[Source38]
 Name=G144
 Formula=(GraphRate >= 132) && (GraphRate < 154.5)
 Provider=HAL
 ID=Stub
 
-[Source36]
+[Source39]
 Name=G165
 Formula=(GraphRate >= 154.5) && (GraphRate < 202.5)
 Provider=HAL
 ID=Stub
 
-[Source37]
+[Source40]
 Name=G240
 Formula=(GraphRate >= 202.5)
 Provider=HAL
